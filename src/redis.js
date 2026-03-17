@@ -10,7 +10,13 @@ const CODES_SET = '__codes__';
 
 const redis = {
   async set(code, url, ttlSeconds = DEFAULT_TTL) {
-    const entry = JSON.stringify({ url, createdAt: new Date().toISOString(), enabled: true });
+    const entry = JSON.stringify({
+      url,
+      createdAt: new Date().toISOString(),
+      enabled: true,
+      clicks: 0
+    });
+
     await client.set(code, entry, 'EX', ttlSeconds);
     await client.sadd(CODES_SET, code);
     return true;
@@ -19,62 +25,94 @@ const redis = {
   async get(code) {
     const raw = await client.get(code);
     if (!raw) return null;
+
     try {
       const parsed = JSON.parse(raw);
       if (parsed.enabled === false) return null;
       return parsed.url;
-    } catch { return raw; }
+    } catch {
+      return raw;
+    }
   },
 
   async toggle(code) {
     const raw = await client.get(code);
     if (!raw) return null;
+
     let parsed;
-    try { parsed = JSON.parse(raw); } catch { return null; }
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+
     parsed.enabled = parsed.enabled === false ? true : false;
+
     const ttl = await client.ttl(code);
-    if (ttl > 0) { await client.set(code, JSON.stringify(parsed), 'EX', ttl); }
-    else { await client.set(code, JSON.stringify(parsed)); }
+
+    if (ttl > 0) {
+      await client.set(code, JSON.stringify(parsed), 'EX', ttl);
+    } else {
+      await client.set(code, JSON.stringify(parsed));
+    }
+
     return parsed.enabled;
   },
 
   async incrementClick(code) {
     const raw = await client.get(code);
     if (!raw) return;
+
     try {
       const parsed = JSON.parse(raw);
       parsed.clicks = (parsed.clicks || 0) + 1;
+
       const ttl = await client.ttl(code);
+
       if (ttl > 0) {
         await client.set(code, JSON.stringify(parsed), 'EX', ttl);
       } else {
         await client.set(code, JSON.stringify(parsed));
       }
-    } catch { /* ignore */ }
+    } catch {
+      // ignore
+    }
   },
 
   async list() {
     const codes = await client.smembers(CODES_SET);
     if (!codes.length) return [];
 
-    const entries = await Promise.all(codes.map(async (code) => {
-      const raw = await client.get(code);
-      if (!raw) {
-        await client.srem(CODES_SET, code); // clean up expired
-        return null;
-      }
-      try {
-<<<<<<< HEAD
-        const { url, createdAt, clicks } = JSON.parse(raw);
-        return { code, url, createdAt, clicks: clicks || 0 };
-=======
-        const { url, createdAt, enabled } = JSON.parse(raw);
-        return { code, url, createdAt, enabled: enabled !== false };
->>>>>>> upstream/feat/toggle
-      } catch {
-        return { code, url: raw, createdAt: null, clicks: 0 };
-      }
-    }));
+    const entries = await Promise.all(
+      codes.map(async (code) => {
+        const raw = await client.get(code);
+
+        if (!raw) {
+          await client.srem(CODES_SET, code);
+          return null;
+        }
+
+        try {
+          const { url, createdAt, clicks, enabled } = JSON.parse(raw);
+
+          return {
+            code,
+            url,
+            createdAt,
+            clicks: clicks || 0,
+            enabled: enabled !== false,
+          };
+        } catch {
+          return {
+            code,
+            url: raw,
+            createdAt: null,
+            clicks: 0,
+            enabled: true,
+          };
+        }
+      })
+    );
 
     return entries
       .filter(Boolean)
